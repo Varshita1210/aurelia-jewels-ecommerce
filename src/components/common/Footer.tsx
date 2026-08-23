@@ -1,8 +1,30 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { Instagram, Facebook, Share2, ShieldCheck, Truck, RefreshCw, CreditCard } from 'lucide-react';
+import { Instagram, Facebook, Share2, ShieldCheck, Truck, RefreshCw, Youtube } from 'lucide-react';
+import { contentService, HomeContentData } from '../../services/contentService';
 
 export const Footer: React.FC = () => {
+  const [footerData, setFooterData] = useState<HomeContentData['footer']>({
+    description: 'Aurelia Jewels is a premier fine jewelry house offering ethically crafted luxury designs.',
+    email: 'concierge@aureliajewels.com',
+    phone: '+1 (800) 555-AURELIA',
+    address: '740 Fifth Avenue, Suite 1200, New York, NY 10019',
+    socialLinks: {
+      instagram: 'https://instagram.com',
+      facebook: 'https://facebook.com',
+      pinterest: 'https://pinterest.com',
+      youtube: 'https://youtube.com',
+    },
+  });
+
+  useEffect(() => {
+    contentService.getPublicHomeContent().then((res) => {
+      if (res?.footer) {
+        setFooterData(res.footer);
+      }
+    });
+  }, []);
+
   return (
     <footer className="bg-charcoal-900 text-ivory-200 border-t border-champagne-500/20 pt-16 pb-12 mt-auto">
       {/* 1. Value Props Banner */}
@@ -54,18 +76,28 @@ export const Footer: React.FC = () => {
               </span>
             </Link>
             <p className="font-serif italic text-champagne-300 text-xs">
-              "Timeless pieces. Made to be remembered."
+              "{footerData?.description || 'Timeless pieces. Made to be remembered.'}"
             </p>
+            <div className="text-[11px] text-charcoal-400 space-y-1 pt-1">
+              {footerData?.email && <p>Email: {footerData.email}</p>}
+              {footerData?.phone && <p>Phone: {footerData.phone}</p>}
+            </div>
             <div className="flex items-center gap-3 pt-2 text-charcoal-400">
-              <a href="#instagram" className="hover:text-champagne-400 transition-colors p-1" aria-label="Instagram">
-                <Instagram className="w-4 h-4" />
-              </a>
-              <a href="#facebook" className="hover:text-champagne-400 transition-colors p-1" aria-label="Facebook">
-                <Facebook className="w-4 h-4" />
-              </a>
-              <a href="#share" className="hover:text-champagne-400 transition-colors p-1" aria-label="Share">
-                <Share2 className="w-4 h-4" />
-              </a>
+              {footerData?.socialLinks?.instagram && (
+                <a href={footerData.socialLinks.instagram} target="_blank" rel="noopener noreferrer" className="hover:text-champagne-400 transition-colors p-1" aria-label="Instagram">
+                  <Instagram className="w-4 h-4" />
+                </a>
+              )}
+              {footerData?.socialLinks?.facebook && (
+                <a href={footerData.socialLinks.facebook} target="_blank" rel="noopener noreferrer" className="hover:text-champagne-400 transition-colors p-1" aria-label="Facebook">
+                  <Facebook className="w-4 h-4" />
+                </a>
+              )}
+              {footerData?.socialLinks?.youtube && (
+                <a href={footerData.socialLinks.youtube} target="_blank" rel="noopener noreferrer" className="hover:text-champagne-400 transition-colors p-1" aria-label="YouTube">
+                  <Youtube className="w-4 h-4" />
+                </a>
+              )}
             </div>
           </div>
 
@@ -161,7 +193,7 @@ export const Footer: React.FC = () => {
       {/* 3. Bottom Bar with Payment Icons & Copyright */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-8 border-t border-charcoal-800 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-charcoal-500">
         <p>&copy; {new Date().getFullYear()} AURELIA JEWELS INC. ALL RIGHTS RESERVED.</p>
-        
+
         {/* Payment Placeholders */}
         <div className="flex items-center gap-3 text-[10px] uppercase font-mono tracking-tighter text-charcoal-400">
           <span className="px-2 py-1 bg-charcoal-800 border border-charcoal-700 rounded-xs">VISA</span>

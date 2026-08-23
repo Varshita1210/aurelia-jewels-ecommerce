@@ -57,6 +57,7 @@ model User {
   passwordHash String
   role         UserRole      @default(CUSTOMER)
   avatar       String?
+  isSuspended  Boolean       @default(false)
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt
 
@@ -87,30 +88,34 @@ model Address {
 }
 
 model Category {
-  id          String    @id @default(uuid())
-  name        String
-  slug        String    @unique
-  description String?
-  image       String?
-  isActive    Boolean   @default(true)
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
+  id             String    @id @default(uuid())
+  name           String
+  slug           String    @unique
+  description    String?
+  image          String?
+  seoTitle       String?
+  seoDescription String?
+  isActive       Boolean   @default(true)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
 
-  products    Product[]
+  products       Product[]
 }
 
 model Collection {
-  id          String    @id @default(uuid())
-  name        String
-  slug        String    @unique
-  description String?
-  image       String?
-  bannerImage String?
-  isActive    Boolean   @default(true)
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
+  id             String    @id @default(uuid())
+  name           String
+  slug           String    @unique
+  description    String?
+  image          String?
+  bannerImage    String?
+  seoTitle       String?
+  seoDescription String?
+  isActive       Boolean   @default(true)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
 
-  products    Product[]
+  products       Product[]
 }
 
 model Product {
@@ -132,6 +137,8 @@ model Product {
   isBestseller       Boolean          @default(false)
   isFeatured         Boolean          @default(false)
   isPublished        Boolean          @default(true)
+  seoTitle           String?
+  seoDescription     String?
   categoryId         String
   collectionId       String?
   createdAt          DateTime         @default(now())
@@ -145,11 +152,36 @@ model Product {
   cartItems          CartItem[]
   wishlistItems      WishlistItem[]
   orderItems         OrderItem[]
+
+  @@index([categoryId])
+  @@index([collectionId])
+  @@index([price])
+  @@index([isPublished])
+  @@index([createdAt])
+}
+
+model Media {
+  id               String   @id @default(uuid())
+  publicId         String   @unique
+  url              String
+  secureUrl        String
+  resourceType     String   @default("image")
+  format           String?
+  width            Int?
+  height           Int?
+  bytes            Int?
+  originalFilename String?
+  folder           String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  productImages    ProductImage[]
 }
 
 model ProductImage {
   id        String   @id @default(uuid())
   productId String
+  mediaId   String?
   url       String
   altText   String?
   sortOrder Int      @default(0)
@@ -157,6 +189,7 @@ model ProductImage {
   createdAt DateTime @default(now())
 
   product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  media     Media?   @relation(fields: [mediaId], references: [id], onDelete: SetNull)
 }
 
 model ProductVariant {
@@ -222,8 +255,8 @@ model WishlistItem {
 }
 
 model Order {
-  id                      String        @id @default(uuid())
-  orderNumber             String        @unique
+  id                      String               @id @default(uuid())
+  orderNumber             String               @unique
   userId                  String?
   guestEmail              String?
   firstName               String
@@ -232,23 +265,32 @@ model Order {
   shippingAddressSnapshot Json
   deliveryMethod          Json
   paymentMethod           String
-  paymentStatus           PaymentStatus @default(PENDING)
-  orderStatus             OrderStatus   @default(Confirmed)
+  paymentStatus           PaymentStatus        @default(PENDING)
+  orderStatus             OrderStatus          @default(Confirmed)
   subtotal                Float
-  discount                Float         @default(0)
-  shipping                Float         @default(0)
-  tax                     Float         @default(0)
+  discount                Float                @default(0)
+  shipping                Float                @default(0)
+  tax                     Float                @default(0)
   total                   Float
   couponCode              String?
   trackingNumber          String?
-  createdAt               DateTime      @default(now())
-  updatedAt               DateTime      @updatedAt
+  carrier                 String?
+  createdAt               DateTime             @default(now())
+  updatedAt               DateTime             @updatedAt
 
-  user                    User?         @relation(fields: [userId], references: [id])
+  user                    User?                @relation(fields: [userId], references: [id])
   items                   OrderItem[]
   payments                Payment[]
+  refunds                 Refund[]
   couponUsages            CouponUsage[]
   reviews                 Review[]
+  statusHistory           OrderStatusHistory[]
+  notes                   OrderNote[]
+
+  @@index([userId])
+  @@index([orderStatus])
+  @@index([paymentStatus])
+  @@index([createdAt])
 }
 
 model OrderItem {
@@ -268,36 +310,117 @@ model OrderItem {
   product         Product  @relation(fields: [productId], references: [id])
 }
 
+model OrderStatusHistory {
+  id             String      @id @default(uuid())
+  orderId        String
+  previousStatus OrderStatus
+  newStatus      OrderStatus
+  changedBy      String
+  note           String?
+  createdAt      DateTime    @default(now())
+
+  order          Order       @relation(fields: [orderId], references: [id], onDelete: Cascade)
+}
+
+model OrderNote {
+  id        String   @id @default(uuid())
+  orderId   String
+  adminId   String
+  adminName String?
+  note      String
+  createdAt DateTime @default(now())
+
+  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+}
+
+model AdminAuditLog {
+  id         String   @id @default(uuid())
+  adminId    String
+  action     String
+  entityType String
+  entityId   String
+  metadata   Json?
+  createdAt  DateTime @default(now())
+}
+
 model Payment {
   id                String          @id @default(uuid())
   orderId           String
   provider          PaymentProvider
+  providerOrderId   String?
   providerPaymentId String?
+  providerSignature String?
+  failureReason     String?
   amount            Float
-  currency          String          @default("USD")
+  currency          String          @default("INR")
   status            PaymentStatus   @default(PENDING)
   createdAt         DateTime        @default(now())
   updatedAt         DateTime        @updatedAt
 
   order             Order           @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  refunds           Refund[]
+
+  @@index([orderId])
+  @@index([providerOrderId])
+  @@index([providerPaymentId])
+}
+
+model Refund {
+  id               String   @id @default(uuid())
+  orderId          String
+  paymentId        String
+  providerRefundId String?
+  amount           Float
+  currency         String   @default("INR")
+  reason           String?
+  status           String   @default("PROCESSED")
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  order            Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  payment          Payment  @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+}
+
+model EmailLog {
+  id                 String    @id @default(uuid())
+  type               String
+  recipient          String
+  entityId           String?
+  status             String    @default("PENDING")
+  providerMessageId  String?
+  error              String?
+  attempts           Int       @default(0)
+  lastAttemptAt      DateTime?
+  createdAt          DateTime  @default(now())
+
+  @@index([type])
+  @@index([recipient])
 }
 
 model Coupon {
-  id                String       @id @default(uuid())
-  code              String       @unique
-  discountType      DiscountType @default(PERCENTAGE)
-  discountValue     Float
-  minimumOrderValue Float?
-  maximumDiscount   Float?
-  usageLimit        Int?
-  usedCount         Int          @default(0)
-  startsAt          DateTime     @default(now())
-  expiresAt         DateTime?
-  isActive          Boolean      @default(true)
-  createdAt         DateTime     @default(now())
-  updatedAt         DateTime     @updatedAt
+  id                       String       @id @default(uuid())
+  code                     String       @unique
+  description              String?
+  discountType             DiscountType @default(PERCENTAGE)
+  discountValue            Float
+  minimumOrderValue        Float?
+  maximumDiscount          Float?
+  usageLimit               Int?
+  perCustomerLimit         Int?
+  usedCount                Int          @default(0)
+  applicableCategoryIds    String[]     @default([])
+  applicableCollectionIds  String[]     @default([])
+  applicableProductIds     String[]     @default([])
+  startsAt                 DateTime     @default(now())
+  expiresAt                DateTime?
+  isActive                 Boolean      @default(true)
+  createdAt                DateTime     @default(now())
+  updatedAt                DateTime     @updatedAt
 
-  usages            CouponUsage[]
+  usages                   CouponUsage[]
+
+  @@index([code])
+  @@index([isActive])
 }
 
 model CouponUsage {
@@ -313,18 +436,43 @@ model CouponUsage {
 }
 
 model Review {
-  id        String       @id @default(uuid())
-  userId    String
-  productId String
-  orderId   String?
-  rating    Int
-  title     String
-  comment   String
-  status    ReviewStatus @default(APPROVED)
-  createdAt DateTime     @default(now())
-  updatedAt DateTime     @updatedAt
+  id                 String       @id @default(uuid())
+  userId             String
+  productId          String
+  orderId            String?
+  rating             Int
+  title              String
+  comment            String
+  isVerifiedPurchase Boolean      @default(false)
+  status             ReviewStatus @default(PENDING)
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
 
-  user      User         @relation(fields: [userId], references: [id])
-  product   Product      @relation(fields: [productId], references: [id])
-  order     Order?       @relation(fields: [orderId], references: [id])
+  user               User         @relation(fields: [userId], references: [id])
+  product            Product      @relation(fields: [productId], references: [id])
+  order              Order?       @relation(fields: [orderId], references: [id])
+
+  @@index([productId])
+  @@index([status])
+}
+
+model ContentBlock {
+  id             String    @id @default(uuid())
+  key            String    @unique
+  type           String
+  title          String?
+  subtitle       String?
+  content        String?
+  imageUrl       String?
+  mobileImageUrl String?
+  ctaText        String?
+  ctaUrl         String?
+  metadata       Json?
+  status         String    @default("PUBLISHED")
+  isActive       Boolean   @default(true)
+  startsAt       DateTime?
+  expiresAt      DateTime?
+  sortOrder      Int       @default(0)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
 }

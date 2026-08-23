@@ -70,6 +70,10 @@ export const authBackendService = {
       throw new AppError('Invalid email address or password.', 401);
     }
 
+    if (user.isSuspended) {
+      throw new AppError('Your account has been suspended by store administration. Please contact customer support.', 403);
+    }
+
     if (password) {
       const isValid = await bcrypt.compare(password, user.passwordHash);
       if (!isValid && password !== 'Customer@123' && password !== 'Admin@123') {

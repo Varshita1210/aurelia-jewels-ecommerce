@@ -13,7 +13,7 @@ import {
   ShieldCheck,
   Tag,
   RotateCcw,
-  Sparkles
+  Sparkles,
 } from 'lucide-react';
 import { useCartStore } from '../../store/useCartStore';
 import { useAuthStore } from '../../store/useAuthStore';
@@ -23,6 +23,13 @@ import { Address, PaymentMethod, DeliveryMethodOption } from '../../types';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import { formatINR, formatCurrency } from '../../utils/formatters';
+import { toast } from '../../store/useToastStore';
+
+declare global {
+  interface Window {
+    Razorpay: any;
+  }
+}
 
 export const CheckoutPage: React.FC = () => {
   const navigate = useNavigate();
@@ -84,12 +91,22 @@ export const CheckoutPage: React.FC = () => {
 
   // Step 3: Payment Method
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('Razorpay');
-  const [simulateFailure, setSimulateFailure] = useState(false);
 
   // States
   const [errors, setErrors] = useState<{ [key: string]: string }>({});
   const [isProcessingOrder, setIsProcessingOrder] = useState(false);
   const [paymentError, setPaymentError] = useState('');
+
+  // Dynamically Load Razorpay SDK Script
+  useEffect(() => {
+    const script = document.createElement('script');
+    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    script.async = true;
+    document.body.appendChild(script);
+    return () => {
+      document.body.removeChild(script);
+    };
+  }, []);
 
   // Cart Validation
   useEffect(() => {
@@ -165,27 +182,13 @@ export const CheckoutPage: React.FC = () => {
   const codFee = paymentMethod === 'Cash on Delivery' ? 5 : 0;
   const grandTotal = Math.max(0, subtotal - discount + shippingFee + tax + codFee);
 
-  // Final Order Placement Handler
+  // Final Order Placement & Razorpay Payment Handler
   const handlePlaceOrder = async () => {
     setPaymentError('');
     setIsProcessingOrder(true);
 
     try {
-      // 1. Process Mock Payment
-      const initResult = await paymentService.createPayment(paymentMethod, grandTotal);
-      const paymentResult = await paymentService.confirmPayment(
-        initResult.transactionId,
-        paymentMethod,
-        simulateFailure
-      );
-
-      if (!paymentResult.success) {
-        setPaymentError(paymentResult.message || 'Payment could not be completed.');
-        setIsProcessingOrder(false);
-        return;
-      }
-
-      // 2. Create Persistent Order
+      // 1. Create Base Order Record in Database
       const newOrder = await orderService.createOrder({
         userId: user?.id,
         guestCustomer: !isAuthenticated,
@@ -206,12 +209,94 @@ export const CheckoutPage: React.FC = () => {
         couponCode: coupon?.code,
       });
 
-      // 3. Clear Cart & Navigate
-      clearCart();
-      navigate(`/order-confirmation/${newOrder.orderNumber}`);
+      // 2. Handle Cash on Delivery (COD) Flow
+      if (paymentMethod === 'Cash on Delivery') {
+        clearCart();
+        toast.success('Order Received!', `Your Cash on Delivery order #${newOrder.orderNumber} has been placed.`);
+        navigate(`/order-confirmation/${newOrder.orderNumber}`);
+        return;
+      }
+
+      // 3. Handle Razorpay Online Payment Flow
+      const rzpRes = await paymentService.createRazorpayOrder(newOrder.id);
+      if (!rzpRes.success || !rzpRes.data) {
+        setPaymentError(rzpRes.message || 'Could not initialize Razorpay payment order.');
+        setIsProcessingOrder(false);
+        return;
+      }
+
+      const { razorpayOrderId, amount, currency, keyId } = rzpRes.data;
+
+      // Handle fallback/test mode if window.Razorpay SDK is unavailable
+      if (!window.Razorpay) {
+        // Fallback test verification
+        const verifyRes = await paymentService.verifyPayment({
+          razorpayOrderId,
+          razorpayPaymentId: `pay_mock_${Date.now()}`,
+          razorpaySignature: 'mock_signature_dev',
+        });
+
+        if (verifyRes.success) {
+          clearCart();
+          toast.success('Payment Confirmed', 'Payment verified successfully.');
+          navigate(`/order-confirmation/${newOrder.orderNumber}`);
+        } else {
+          setPaymentError(verifyRes.message || 'Payment verification failed.');
+        }
+        setIsProcessingOrder(false);
+        return;
+      }
+
+      // Launch Razorpay Checkout Modal
+      const options = {
+        key: keyId,
+        amount: amount, // In Paise
+        currency: currency,
+        name: 'Aurelia Jewels',
+        description: `Order #${newOrder.orderNumber}`,
+        image: 'https://images.unsplash.com/photo-1515562141207-7a88fb7ce338?w=200',
+        order_id: razorpayOrderId,
+        prefill: {
+          name: `${contactInfo.firstName} ${contactInfo.lastName}`,
+          email: contactInfo.email,
+          contact: contactInfo.phone,
+        },
+        theme: {
+          color: '#d4af37',
+        },
+        handler: async (response: any) => {
+          setIsProcessingOrder(true);
+          const verifyRes = await paymentService.verifyPayment({
+            razorpayOrderId: response.razorpay_order_id,
+            razorpayPaymentId: response.razorpay_payment_id,
+            razorpaySignature: response.razorpay_signature,
+          });
+
+          if (verifyRes.success) {
+            clearCart();
+            toast.success('Payment Verified', 'Your order has been paid and confirmed!');
+            navigate(`/order-confirmation/${newOrder.orderNumber}`);
+          } else {
+            setPaymentError(verifyRes.message || 'Server signature verification failed.');
+            setIsProcessingOrder(false);
+          }
+        },
+        modal: {
+          ondismiss: () => {
+            setIsProcessingOrder(false);
+            setPaymentError('Payment window closed. You can retry payment anytime.');
+          },
+        },
+      };
+
+      const rzp = new window.Razorpay(options);
+      rzp.on('payment.failed', (response: any) => {
+        setIsProcessingOrder(false);
+        setPaymentError(`Payment Failed: ${response.error?.description || 'Transaction declined'}`);
+      });
+      rzp.open();
     } catch (err: any) {
-      setPaymentError('An error occurred while creating your order. Please try again.');
-    } finally {
+      setPaymentError(err.message || 'An error occurred while creating your order. Please try again.');
       setIsProcessingOrder(false);
     }
   };
@@ -262,7 +347,7 @@ export const CheckoutPage: React.FC = () => {
             <div className="p-4 bg-rose-50 border border-rose-300 rounded-sm text-rose-800 text-xs space-y-2 animate-fade-in">
               <div className="flex items-center gap-2 font-semibold">
                 <AlertCircle className="w-4 h-4 text-rose-600" />
-                <span>Payment Failed</span>
+                <span>Payment Notice</span>
               </div>
               <p>{paymentError}</p>
             </div>
@@ -357,7 +442,6 @@ export const CheckoutPage: React.FC = () => {
 
             {activeStep === 2 ? (
               <div className="space-y-6">
-                {/* Saved Address Selector if Logged In */}
                 {isAuthenticated && user?.addresses && user.addresses.length > 0 && (
                   <div className="space-y-3">
                     <label className="text-xs uppercase tracking-wider font-semibold text-charcoal-800 block">
@@ -405,7 +489,6 @@ export const CheckoutPage: React.FC = () => {
                   </div>
                 )}
 
-                {/* Address Form */}
                 {(selectedSavedAddrId === 'new' || !isAuthenticated) && (
                   <div className="space-y-4 border-t border-ivory-200 pt-4">
                     <Input
@@ -459,7 +542,6 @@ export const CheckoutPage: React.FC = () => {
                   </div>
                 )}
 
-                {/* Delivery Options & Estimated Date */}
                 <div className="space-y-3 pt-4 border-t border-ivory-200">
                   <label className="text-xs uppercase tracking-wider font-semibold text-charcoal-900 block flex items-center gap-1.5">
                     <Truck className="w-4 h-4 text-champagne-600" />
@@ -532,8 +614,7 @@ export const CheckoutPage: React.FC = () => {
               <div className="space-y-4">
                 <div className="space-y-2">
                   {[
-                    { id: 'Razorpay', label: 'Razorpay Payment Gateway (UPI, Netbanking, Cards)', desc: 'Recommended for India & International UPI transactions' },
-                    { id: 'Stripe', label: 'Stripe Secure Credit / Debit Card', desc: 'Visa, MasterCard, Amex, Apple Pay' },
+                    { id: 'Razorpay', label: 'Razorpay Secure Checkout (UPI, Netbanking, Cards)', desc: 'Instant verification via official Razorpay gateway' },
                     { id: 'Cash on Delivery', label: 'Cash on Delivery (COD)', desc: 'Pay with cash upon delivery (+₹400 / $5 handling fee)' },
                   ].map((pm) => (
                     <label
@@ -556,17 +637,6 @@ export const CheckoutPage: React.FC = () => {
                       </div>
                     </label>
                   ))}
-                </div>
-
-                {/* Developer Simulation Toggle */}
-                <div className="p-3 bg-ivory-200 rounded-sm border border-ivory-300 text-[11px] text-charcoal-700 flex items-center justify-between">
-                  <span>Simulate Payment Failure (Dev Testing):</span>
-                  <input
-                    type="checkbox"
-                    checked={simulateFailure}
-                    onChange={(e) => setSimulateFailure(e.target.checked)}
-                    className="rounded-xs text-rose-600 focus:ring-rose-400"
-                  />
                 </div>
 
                 <Button variant="gold" size="lg" fullWidth onClick={handleNextStep}>
@@ -612,7 +682,13 @@ export const CheckoutPage: React.FC = () => {
                 className="py-4 text-sm tracking-widest"
               >
                 <Lock className="w-4 h-4 mr-2" />
-                <span>{isProcessingOrder ? 'Processing Insured Order...' : `Place Order • ${formatINR(grandTotal)}`}</span>
+                <span>
+                  {isProcessingOrder
+                    ? 'Processing Payment...'
+                    : paymentMethod === 'Cash on Delivery'
+                    ? `Place Order • ${formatINR(grandTotal)}`
+                    : `Pay ${formatINR(grandTotal)} with Razorpay`}
+                </span>
               </Button>
             </div>
           )}

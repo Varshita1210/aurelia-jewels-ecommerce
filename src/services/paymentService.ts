@@ -1,66 +1,47 @@
-import { PaymentMethod } from '../types';
+import { ApiClient, ApiResponse } from './apiClient';
 
-export interface PaymentInitResult {
-  transactionId: string;
-  provider: PaymentMethod;
-  amount: number;
+export interface RazorpayOrderData {
+  orderId: string;
+  orderNumber: string;
+  razorpayOrderId: string;
+  amount: number; // In Paise minor unit
+  displayAmount: number; // In Rupees
   currency: string;
+  keyId: string;
 }
 
-export interface PaymentProcessResult {
-  success: boolean;
-  transactionId: string;
-  paymentMethod: PaymentMethod;
-  message?: string;
-}
-
-/**
- * Payment Service Abstraction Layer
- * 
- * Keeps payment gateway integration decoupled from UI components.
- * Supports Razorpay, Stripe, and Cash on Delivery (COD).
- * Later, replacing mock behavior with real Razorpay/Stripe SDK webhooks requires zero UI rewrites!
- */
 export const paymentService = {
   /**
-   * Initialize a payment transaction with provider
+   * Create Razorpay payment order on backend in minor currency units (paise)
    */
-  async createPayment(method: PaymentMethod, amount: number): Promise<PaymentInitResult> {
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    return {
-      transactionId: `tx-${method.toLowerCase().replace(/\s+/g, '')}-${Date.now()}`,
-      provider: method,
-      amount,
-      currency: 'USD',
-    };
+  async createRazorpayOrder(orderId: string): Promise<ApiResponse<RazorpayOrderData>> {
+    return ApiClient.request<RazorpayOrderData>('/payments/create-order', {
+      method: 'POST',
+      body: JSON.stringify({ orderId }),
+    });
   },
 
   /**
-   * Process & confirm payment outcome (Mock implementation)
+   * Verify Razorpay payment signature on Express backend
    */
-  async confirmPayment(
-    transactionId: string,
-    method: PaymentMethod,
-    simulateFailure: boolean = false
-  ): Promise<PaymentProcessResult> {
-    await new Promise((resolve) => setTimeout(resolve, 800));
+  async verifyPayment(params: {
+    razorpayOrderId: string;
+    razorpayPaymentId: string;
+    razorpaySignature: string;
+  }): Promise<ApiResponse<any>> {
+    return ApiClient.request<any>('/payments/verify', {
+      method: 'POST',
+      body: JSON.stringify(params),
+    });
+  },
 
-    if (simulateFailure) {
-      return {
-        success: false,
-        transactionId,
-        paymentMethod: method,
-        message: 'Payment verification failed with your banking provider. Please try again or use another payment method.',
-      };
-    }
-
-    return {
-      success: true,
-      transactionId,
-      paymentMethod: method,
-      message: method === 'Cash on Delivery'
-        ? 'Order accepted via Cash on Delivery.'
-        : 'Payment processed and verified successfully.',
-    };
+  /**
+   * Retry payment for eligible unpaid orders
+   */
+  async retryPayment(orderId: string): Promise<ApiResponse<RazorpayOrderData>> {
+    return ApiClient.request<RazorpayOrderData>('/payments/retry', {
+      method: 'POST',
+      body: JSON.stringify({ orderId }),
+    });
   },
 };

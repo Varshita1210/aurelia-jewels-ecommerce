@@ -75,6 +75,7 @@ export interface Product {
   dimensions?: string;
   sizes?: string[];
   colors?: string[];
+  variants?: any[];
   images: ProductImage[];
   tags: string[];
   isNew?: boolean;

@@ -14,9 +14,13 @@ import {
   ChevronDown,
   ChevronUp,
   AlertCircle,
-  Award
+  ShieldCheck,
+  Send,
+  Plus,
 } from 'lucide-react';
 import { productService } from '../services/productService';
+import { reviewService, ReviewItem, ReviewBreakdown } from '../services/reviewService';
+import { useAuthStore } from '../store/useAuthStore';
 import { Product } from '../types';
 import { Button } from '../components/ui/Button';
 import { Badge } from '../components/ui/Badge';
@@ -24,15 +28,18 @@ import { Rating } from '../components/ui/Rating';
 import { ProductCard } from '../components/product/ProductCard';
 import { LoadingSkeleton } from '../components/ui/LoadingSkeleton';
 import { Modal } from '../components/ui/Modal';
+import { Input } from '../components/ui/Input';
 import { useCartStore } from '../store/useCartStore';
 import { useWishlistStore } from '../store/useWishlistStore';
 import { useRecentlyViewed } from '../hooks/useRecentlyViewed';
-import { MOCK_REVIEWS } from '../data/mockData';
+import { toast } from '../store/useToastStore';
 import { NotFoundPage } from './NotFoundPage';
+import { SeoHead } from '../components/seo/SeoHead';
 
 export const ProductDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const { isAuthenticated } = useAuthStore();
 
   const { addItem } = useCartStore();
   const { toggleWishlist, isInWishlist } = useWishlistStore();
@@ -57,13 +64,29 @@ export const ProductDetailPage: React.FC = () => {
     care: false,
   });
 
-  // Fetch Product by Slug
+  // Reviews State
+  const [reviews, setReviews] = useState<ReviewItem[]>([]);
+  const [reviewCount, setReviewCount] = useState(0);
+  const [averageRating, setAverageRating] = useState(5.0);
+  const [breakdown, setBreakdown] = useState<ReviewBreakdown>({ 5: 0, 4: 0, 3: 0, 2: 0, 1: 0 });
+  const [reviewSort, setReviewSort] = useState('recent');
+  const [filterVerified, setFilterVerified] = useState(false);
+  const [reviewsLoading, setReviewsLoading] = useState(false);
+
+  // Review Submission State
+  const [isWriteReviewOpen, setIsWriteReviewOpen] = useState(false);
+  const [newRating, setNewRating] = useState(5);
+  const [newTitle, setNewTitle] = useState('');
+  const [newComment, setNewComment] = useState('');
+  const [submittingReview, setSubmittingReview] = useState(false);
+
+  // Fetch Product & Reviews
   useEffect(() => {
     const fetchProductData = async () => {
       if (!id) return;
       setIsLoading(true);
       const data = await productService.getProductBySlug(id);
-      
+
       if (data) {
         setProduct(data);
         setSelectedImageIndex(0);
@@ -74,11 +97,14 @@ export const ProductDetailPage: React.FC = () => {
         const related = await productService.getRelatedProducts(data.id, data.categoryId);
         setRelatedProducts(related);
 
-        // Fetch recently viewed items (excluding current)
+        // Fetch recently viewed items
         const recent = await productService.getProductsByIds(
           recentIds.filter((recId) => recId !== data.id)
         );
         setRecentlyViewedProducts(recent);
+
+        // Fetch Approved Reviews
+        fetchProductReviews(data.id);
       } else {
         setProduct(null);
       }
@@ -88,6 +114,63 @@ export const ProductDetailPage: React.FC = () => {
     fetchProductData();
     window.scrollTo(0, 0);
   }, [id]);
+
+  const fetchProductReviews = async (productId: string) => {
+    setReviewsLoading(true);
+    const res = await reviewService.getPublicProductReviews(productId, {
+      sort: reviewSort,
+      filterVerified,
+    });
+    if (res.success && res.data) {
+      setReviews(res.data);
+      if (res.meta) {
+        setReviewCount(res.meta.reviewCount || res.data.length);
+        setAverageRating(res.meta.averageRating || 5.0);
+        if (res.meta.breakdown) setBreakdown(res.meta.breakdown);
+      }
+    }
+    setReviewsLoading(false);
+  };
+
+  useEffect(() => {
+    if (product) {
+      fetchProductReviews(product.id);
+    }
+  }, [reviewSort, filterVerified]);
+
+  const handleReviewSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!product) return;
+
+    if (!isAuthenticated) {
+      toast.info('Authentication Required', 'Please log in to submit a product review.');
+      navigate('/login');
+      return;
+    }
+
+    if (!newTitle.trim() || !newComment.trim()) {
+      toast.error('Missing fields', 'Review title and comment are required.');
+      return;
+    }
+
+    setSubmittingReview(true);
+    const res = await reviewService.submitReview(product.id, {
+      rating: newRating,
+      title: newTitle.trim(),
+      comment: newComment.trim(),
+    });
+
+    if (res.success) {
+      toast.success('Review Submitted', res.message || 'Thank you! Your review is pending store moderation.');
+      setIsWriteReviewOpen(false);
+      setNewTitle('');
+      setNewComment('');
+      setNewRating(5);
+    } else {
+      toast.error('Submission failed', res.message);
+    }
+    setSubmittingReview(false);
+  };
 
   if (isLoading) {
     return (
@@ -144,8 +227,45 @@ export const ProductDetailPage: React.FC = () => {
     navigate('/checkout');
   };
 
+  // JSON-LD Structured Data Schema for Search Engines
+  const jsonLdSchema = {
+    '@context': 'https://schema.org',
+    '@type': 'Product',
+    name: product.name,
+    image: images.map((i) => i.url),
+    description: product.description || product.shortDescription,
+    sku: product.sku,
+    brand: {
+      '@type': 'Brand',
+      name: 'Aurelia Jewels',
+    },
+    offers: {
+      '@type': 'Offer',
+      priceCurrency: 'INR',
+      price: product.price,
+      availability: product.stock > 0 ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock',
+      url: window.location.href,
+    },
+    aggregateRating: product.reviewCount > 0 ? {
+      '@type': 'AggregateRating',
+      ratingValue: product.rating,
+      reviewCount: product.reviewCount,
+    } : undefined,
+  };
+
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-16">
+      <SeoHead
+        title={`${product.name} | Aurelia Jewels`}
+        description={product.shortDescription || product.description}
+        image={images[0]?.url}
+        type="product"
+      />
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLdSchema) }}
+      />
+
       {/* 1. Functional Breadcrumbs */}
       <nav className="flex items-center gap-2 text-xs text-charcoal-500 font-medium">
         <Link to="/" className="hover:text-champagne-600 transition-colors">Home</Link>
@@ -159,7 +279,7 @@ export const ProductDetailPage: React.FC = () => {
         <span className="text-charcoal-900 font-semibold truncate">{product.name}</span>
       </nav>
 
-      {/* 2. Main Product Hero (Gallery + Info Panel) */}
+      {/* 2. Main Product Hero */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 lg:gap-16">
         {/* Left Column: Image Gallery */}
         <div className="space-y-4">
@@ -170,7 +290,6 @@ export const ProductDetailPage: React.FC = () => {
               className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
             />
 
-            {/* Badges Overlay */}
             <div className="absolute top-4 left-4 z-10 flex flex-col gap-1.5 items-start">
               {product.isNew && <Badge variant="new">New</Badge>}
               {product.isBestseller && <Badge variant="bestseller">Bestseller</Badge>}
@@ -179,7 +298,6 @@ export const ProductDetailPage: React.FC = () => {
               )}
             </div>
 
-            {/* Lightbox Zoom Trigger */}
             <button
               onClick={() => setIsZoomOpen(true)}
               className="absolute top-4 right-4 z-10 p-2 rounded-full bg-ivory-50/80 backdrop-blur-md text-charcoal-800 hover:bg-ivory-50 transition-colors shadow-xs"
@@ -188,7 +306,6 @@ export const ProductDetailPage: React.FC = () => {
               <Maximize2 className="w-4 h-4" />
             </button>
 
-            {/* Prev / Next Image Arrows */}
             {images.length > 1 && (
               <>
                 <button
@@ -209,7 +326,6 @@ export const ProductDetailPage: React.FC = () => {
             )}
           </div>
 
-          {/* Thumbnails Strip */}
           {images.length > 1 && (
             <div className="flex gap-3 overflow-x-auto pb-2">
               {images.map((img, idx) => (
@@ -240,9 +356,8 @@ export const ProductDetailPage: React.FC = () => {
               </h1>
             </div>
 
-            {/* Rating & Stock Status */}
             <div className="flex items-center gap-4 text-xs">
-              <Rating value={product.rating} showCount count={product.reviewCount} size="md" />
+              <Rating value={averageRating} showCount count={reviewCount} size="md" />
               <span className="text-charcoal-300">|</span>
 
               {product.stock > 5 ? (
@@ -258,24 +373,21 @@ export const ProductDetailPage: React.FC = () => {
               )}
             </div>
 
-            {/* Price Display */}
             <div className="flex items-baseline gap-3 py-3 border-y border-ivory-300">
               <span className="font-serif text-3xl font-semibold text-charcoal-900">
-                ${product.price.toLocaleString()}
+                ₹{product.price.toLocaleString()}
               </span>
               {product.compareAtPrice && (
                 <span className="text-base text-charcoal-400 line-through">
-                  ${product.compareAtPrice.toLocaleString()}
+                  ₹{product.compareAtPrice.toLocaleString()}
                 </span>
               )}
             </div>
 
-            {/* Short Description */}
             <p className="text-sm text-charcoal-600 leading-relaxed font-light">
               {product.shortDescription || product.description}
             </p>
 
-            {/* Material Tag & Weight */}
             <div className="grid grid-cols-2 gap-4 p-4 rounded-sm bg-ivory-50 border border-ivory-200 text-xs">
               <div>
                 <span className="text-charcoal-400 block font-medium">Material</span>
@@ -289,14 +401,12 @@ export const ProductDetailPage: React.FC = () => {
               )}
             </div>
 
-            {/* Size Variant Support */}
             {product.sizes && product.sizes.length > 0 && (
               <div className="space-y-2">
                 <div className="flex justify-between text-xs">
                   <span className="font-semibold uppercase tracking-wider text-charcoal-800">
                     Select Size / Length <span className="text-rose-600">*</span>
                   </span>
-                  <a href="#sizing" className="text-champagne-600 hover:underline">Size Guide</a>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {product.sizes.map((sz) => (
@@ -325,7 +435,6 @@ export const ProductDetailPage: React.FC = () => {
             )}
           </div>
 
-          {/* Action Buttons */}
           <div className="space-y-3 pt-4 border-t border-ivory-300">
             <div className="flex gap-4">
               <Button
@@ -361,133 +470,208 @@ export const ProductDetailPage: React.FC = () => {
               <span>Instant Buy Now</span>
             </Button>
           </div>
-
-          {/* Value Highlights */}
-          <div className="grid grid-cols-3 gap-4 pt-4 text-center border-t border-ivory-200 text-[11px] text-charcoal-600">
-            <div className="flex flex-col items-center gap-1">
-              <Truck className="w-4 h-4 text-champagne-600" />
-              <span>Insured Delivery</span>
-            </div>
-            <div className="flex flex-col items-center gap-1">
-              <Shield className="w-4 h-4 text-champagne-600" />
-              <span>Lifetime Warranty</span>
-            </div>
-            <div className="flex flex-col items-center gap-1">
-              <RefreshCw className="w-4 h-4 text-champagne-600" />
-              <span>30-Day Returns</span>
-            </div>
-          </div>
         </div>
       </div>
 
-      {/* 3. Product Information Accordions */}
-      <div className="border-t border-ivory-300 pt-8 max-w-4xl space-y-4">
-        <h3 className="font-serif text-2xl font-normal text-charcoal-900 mb-6">
-          Product Details & Concierge Care
-        </h3>
-
-        {/* Description Accordion */}
-        <div className="border border-ivory-300 rounded-sm bg-ivory-50 overflow-hidden">
-          <button
-            onClick={() => toggleAccordion('description')}
-            className="w-full p-4 text-left font-serif text-lg font-medium text-charcoal-900 flex justify-between items-center hover:bg-ivory-100 transition-colors"
-          >
-            <span>Detailed Craftsmanship Description</span>
-            {openAccordions.description ? <ChevronUp className="w-5 h-5" /> : <ChevronDown className="w-5 h-5" />}
-          </button>
-          {openAccordions.description && (
-            <div className="p-4 border-t border-ivory-200 text-xs text-charcoal-600 font-light leading-relaxed space-y-2">
-              <p>{product.description}</p>
-              <p>SKU: <strong>{product.sku}</strong> &bull; Weight: <strong>{product.weight || 'Standard Gold Weight'}</strong></p>
-            </div>
-          )}
-        </div>
-
-        {/* Shipping & Delivery Accordion */}
-        <div className="border border-ivory-300 rounded-sm bg-ivory-50 overflow-hidden">
-          <button
-            onClick={() => toggleAccordion('shipping')}
-            className="w-full p-4 text-left font-serif text-lg font-medium text-charcoal-900 flex justify-between items-center hover:bg-ivory-100 transition-colors"
-          >
-            <span>Insured Shipping & 30-Day Returns</span>
-            {openAccordions.shipping ? <ChevronUp className="w-5 h-5" /> : <ChevronDown className="w-5 h-5" />}
-          </button>
-          {openAccordions.shipping && (
-            <div className="p-4 border-t border-ivory-200 text-xs text-charcoal-600 font-light leading-relaxed space-y-2">
-              <p>Every shipment is packaged in an anti-tarnish signature velvet box, enclosed in discreet outer packaging, and fully insured in transit.</p>
-              <p>We offer 30-day hassle-free returns and complimentary ring resizing.</p>
-            </div>
-          )}
-        </div>
-
-        {/* Jewelry Care Guide Accordion */}
-        <div className="border border-ivory-300 rounded-sm bg-ivory-50 overflow-hidden">
-          <button
-            onClick={() => toggleAccordion('care')}
-            className="w-full p-4 text-left font-serif text-lg font-medium text-charcoal-900 flex justify-between items-center hover:bg-ivory-100 transition-colors"
-          >
-            <span>Jewelry Care Guide</span>
-            {openAccordions.care ? <ChevronUp className="w-5 h-5" /> : <ChevronDown className="w-5 h-5" />}
-          </button>
-          {openAccordions.care && (
-            <div className="p-4 border-t border-ivory-200 text-xs text-charcoal-600 font-light leading-relaxed space-y-2">
-              <p>To clean, soak in warm water with mild dish soap and gently brush with a soft microfiber cloth. Avoid exposure to harsh household chemicals, perfumes, or chlorine.</p>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* 4. Product Reviews Preview */}
+      {/* 3. Product Reviews Section with Rating Breakdown & Verified Badges */}
       <div className="border-t border-ivory-300 pt-12 space-y-8">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 border-b border-ivory-200 pb-6">
           <div>
-            <h3 className="font-serif text-2xl font-normal text-charcoal-900">Collector Reviews</h3>
-            <div className="flex items-center gap-2 mt-1">
-              <Rating value={product.rating} showCount count={product.reviewCount} size="md" />
-              <span className="text-xs text-charcoal-500">Based on {product.reviewCount} verified reviews</span>
+            <h3 className="font-serif text-3xl font-normal text-charcoal-900">Customer Feedback & Reviews</h3>
+            <p className="text-xs text-charcoal-500 mt-1">Authentic reviews from verified Aurelia fine jewelry collectors.</p>
+          </div>
+
+          <Button variant="gold" size="md" onClick={() => setIsWriteReviewOpen(true)} className="text-xs self-start md:self-auto">
+            <Plus className="w-4 h-4 mr-1.5" />
+            <span>Write a Review</span>
+          </Button>
+        </div>
+
+        {/* Rating Summary Breakdown Box */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-8 p-6 bg-ivory-50 border border-ivory-200 rounded-sm">
+          {/* Average Rating Score */}
+          <div className="flex flex-col items-center justify-center text-center space-y-2 border-b md:border-b-0 md:border-r border-ivory-200 pb-6 md:pb-0">
+            <span className="font-serif text-5xl font-bold text-charcoal-900">{averageRating.toFixed(1)}</span>
+            <div className="flex items-center gap-1">
+              {[...Array(5)].map((_, i) => (
+                <Star
+                  key={i}
+                  className={`w-4 h-4 ${i < Math.round(averageRating) ? 'text-amber-400 fill-amber-400' : 'text-stone-300'}`}
+                />
+              ))}
             </div>
+            <span className="text-xs text-charcoal-500 font-medium">Based on {reviewCount} approved reviews</span>
+          </div>
+
+          {/* Star Distribution Breakdown Bars */}
+          <div className="md:col-span-2 space-y-2">
+            {[5, 4, 3, 2, 1].map((stars) => {
+              const count = (breakdown as any)[stars] || 0;
+              const pct = reviewCount > 0 ? (count / reviewCount) * 100 : 0;
+              return (
+                <div key={stars} className="flex items-center gap-3 text-xs text-charcoal-700">
+                  <span className="w-12 font-semibold text-right">{stars} stars</span>
+                  <div className="flex-1 bg-ivory-200 h-2 rounded-full overflow-hidden">
+                    <div className="bg-champagne-500 h-full transition-all duration-500" style={{ width: `${pct}%` }} />
+                  </div>
+                  <span className="w-8 font-mono text-stone-400">{count}</span>
+                </div>
+              );
+            })}
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          {MOCK_REVIEWS.slice(0, 3).map((rev) => (
-            <div key={rev.id} className="p-6 rounded-sm bg-ivory-50 border border-ivory-200 space-y-3">
-              <Rating value={rev.rating} size="sm" />
-              <h4 className="font-serif text-base font-semibold text-charcoal-900">{rev.title}</h4>
-              <p className="text-xs text-charcoal-600 font-light leading-relaxed">"{rev.comment}"</p>
-              <p className="text-[11px] text-charcoal-400 pt-2 border-t border-ivory-200">{rev.userName} &bull; {rev.createdAt}</p>
-            </div>
-          ))}
+        {/* Filters & Sorting Bar */}
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-4 bg-white p-3 border border-ivory-200 rounded-sm text-xs">
+          <div className="flex items-center gap-3">
+            <label className="flex items-center gap-1.5 cursor-pointer font-medium text-charcoal-800">
+              <input
+                type="checkbox"
+                checked={filterVerified}
+                onChange={(e) => setFilterVerified(e.target.checked)}
+                className="w-4 h-4 text-champagne-600 rounded-xs"
+              />
+              <span>Verified Purchases Only</span>
+            </label>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <span className="text-stone-400 font-semibold">Sort by:</span>
+            <select
+              value={reviewSort}
+              onChange={(e) => setReviewSort(e.target.value)}
+              className="p-1.5 bg-white border border-ivory-300 rounded-xs text-xs font-semibold focus:outline-none focus:border-champagne-500"
+            >
+              <option value="recent">Most Recent</option>
+              <option value="highest">Highest Rated</option>
+              <option value="lowest">Lowest Rated</option>
+            </select>
+          </div>
         </div>
+
+        {/* Reviews Cards List */}
+        {reviewsLoading ? (
+          <div className="p-8 text-center text-xs text-stone-400 font-serif">Loading customer feedback...</div>
+        ) : reviews.length === 0 ? (
+          <div className="p-8 text-center bg-ivory-50 border border-ivory-200 rounded-sm space-y-2">
+            <p className="font-serif text-lg text-charcoal-900">No approved reviews yet</p>
+            <p className="text-xs text-stone-500">Be the first collector to share your experience with this piece.</p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            {reviews.map((rev) => (
+              <div key={rev.id} className="p-6 rounded-sm bg-white border border-ivory-200 shadow-xs space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-1">
+                    {[...Array(5)].map((_, i) => (
+                      <Star
+                        key={i}
+                        className={`w-3.5 h-3.5 ${i < rev.rating ? 'text-amber-400 fill-amber-400' : 'text-stone-200'}`}
+                      />
+                    ))}
+                  </div>
+                  {rev.isVerifiedPurchase && (
+                    <span className="inline-flex items-center gap-1 text-[9px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-xs uppercase">
+                      <ShieldCheck className="w-3 h-3 text-emerald-600" /> Verified Purchase
+                    </span>
+                  )}
+                </div>
+
+                <h4 className="font-serif text-base font-semibold text-charcoal-900">{rev.title}</h4>
+                <p className="text-xs text-charcoal-600 font-light leading-relaxed">"{rev.comment}"</p>
+
+                <div className="flex items-center justify-between text-[11px] text-stone-400 pt-2 border-t border-ivory-100">
+                  <span className="font-semibold text-charcoal-900">{rev.customerName}</span>
+                  <span>{new Date(rev.createdAt).toLocaleDateString()}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
-      {/* 5. Related Products */}
+      {/* Review Submission Modal */}
+      {isWriteReviewOpen && (
+        <div className="fixed inset-0 z-50 bg-charcoal-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <form onSubmit={handleReviewSubmit} className="bg-white rounded-sm border border-stone-200 shadow-2xl max-w-lg w-full p-6 space-y-4 animate-scale-in">
+            <h3 className="font-serif text-xl font-semibold text-charcoal-900 border-b border-stone-100 pb-3">
+              Write a Review for {product.name}
+            </h3>
+
+            <div className="space-y-4 text-xs">
+              <div>
+                <label className="block text-xs font-semibold uppercase text-stone-700 mb-1.5">
+                  Rating *
+                </label>
+                <div className="flex items-center gap-2">
+                  {[1, 2, 3, 4, 5].map((star) => (
+                    <button
+                      key={star}
+                      type="button"
+                      onClick={() => setNewRating(star)}
+                      className="p-1 hover:scale-110 transition-transform"
+                    >
+                      <Star
+                        className={`w-6 h-6 ${star <= newRating ? 'text-amber-400 fill-amber-400' : 'text-stone-300'}`}
+                      />
+                    </button>
+                  ))}
+                  <span className="text-xs font-bold text-stone-600 ml-2">{newRating} Stars</span>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold uppercase text-stone-700 mb-1">
+                  Review Headline / Title *
+                </label>
+                <Input
+                  placeholder="e.g. Exquisite craftsmanship, exceeds expectations!"
+                  value={newTitle}
+                  onChange={(e) => setNewTitle(e.target.value)}
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold uppercase text-stone-700 mb-1">
+                  Review Comment *
+                </label>
+                <textarea
+                  rows={4}
+                  placeholder="Share your experience regarding the materials, sparkle, fit, and delivery..."
+                  value={newComment}
+                  onChange={(e) => setNewComment(e.target.value)}
+                  className="w-full text-xs p-3 border border-stone-300 rounded-xs focus:outline-none focus:border-champagne-500 leading-relaxed"
+                  required
+                />
+              </div>
+
+              <div className="p-3 bg-amber-50 border border-amber-200 rounded-xs text-[11px] text-amber-800 space-y-0.5">
+                <p className="font-bold">Moderation Notice:</p>
+                <p>Submitted reviews undergo server-side verified purchase checks and store administration approval before appearing publicly.</p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-3 pt-3 border-t border-stone-100">
+              <Button type="button" variant="outline" size="sm" onClick={() => setIsWriteReviewOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" variant="gold" size="sm" disabled={submittingReview}>
+                <Send className="w-3.5 h-3.5 mr-1" />
+                <span>{submittingReview ? 'Submitting...' : 'Submit Review'}</span>
+              </Button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Related Products */}
       {relatedProducts.length > 0 && (
         <div className="border-t border-ivory-300 pt-12 space-y-8">
           <h3 className="font-serif text-2xl sm:text-3xl font-normal text-charcoal-900">You May Also Admire</h3>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
             {relatedProducts.map((p) => (
               <ProductCard key={p.id} product={p} />
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* 6. Recently Viewed Products */}
-      {recentlyViewedProducts.length > 0 && (
-        <div className="border-t border-ivory-300 pt-12 space-y-8">
-          <h3 className="font-serif text-xl font-normal text-charcoal-800">Recently Viewed</h3>
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
-            {recentlyViewedProducts.map((p) => (
-              <Link
-                key={p.id}
-                to={`/product/${p.slug}`}
-                className="group p-2 rounded-sm bg-ivory-50 border border-ivory-200 hover:border-champagne-400 transition-colors flex flex-col items-center text-center space-y-2"
-              >
-                <img src={p.images[0]?.url} alt="" className="w-20 h-20 object-cover rounded-xs" />
-                <p className="font-serif text-xs font-medium text-charcoal-900 line-clamp-1 group-hover:text-champagne-600">{p.name}</p>
-                <p className="text-[11px] font-bold text-charcoal-800">${p.price}</p>
-              </Link>
             ))}
           </div>
         </div>

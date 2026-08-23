@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { Sparkles, Shield } from 'lucide-react';
 import { useAuthStore } from '../../store/useAuthStore';
+import { contentService } from '../../services/contentService';
 
 export interface AnnouncementBarProps {
   message?: string;
@@ -8,17 +9,26 @@ export interface AnnouncementBarProps {
 }
 
 export const AnnouncementBar: React.FC<AnnouncementBarProps> = ({
-  message = "Complimentary insured shipping on orders over $250 / ₹5,000",
+  message: initialMessage = "Complimentary insured shipping on orders over ₹5,000",
   code = "AURELIA10",
 }) => {
   const { user, isAdmin, setRole } = useAuthStore();
+  const [liveMessage, setLiveMessage] = useState(initialMessage);
+
+  useEffect(() => {
+    contentService.getPublicHomeContent().then((res) => {
+      if (res?.announcement?.message) {
+        setLiveMessage(res.announcement.message);
+      }
+    });
+  }, []);
 
   return (
     <div className="bg-charcoal-900 text-ivory-100 text-[11px] font-medium tracking-widest uppercase py-2 px-4 border-b border-champagne-500/20 flex items-center justify-between sm:justify-center relative z-50">
       <div className="flex items-center justify-center gap-2 w-full text-center">
         <Sparkles className="w-3.5 h-3.5 text-champagne-400 hidden sm:inline" />
         <span>
-          {message} &bull; Use code <strong className="text-champagne-300 font-bold">{code}</strong> for 10% OFF
+          {liveMessage} &bull; Use code <strong className="text-champagne-300 font-bold">{code}</strong> for 10% OFF
         </span>
       </div>
 
